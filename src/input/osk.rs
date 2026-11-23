@@ -102,6 +102,36 @@ const BOTTOM: [KeyDef; 6] = [
     key(Action::Enter, 1.5),
 ];
 
+const NUMBER_1: [KeyDef; 3] = chars(['7', '8', '9']);
+const NUMBER_2: [KeyDef; 3] = chars(['4', '5', '6']);
+const NUMBER_3: [KeyDef; 3] = chars(['1', '2', '3']);
+const NUMBER_ACTIONS: [KeyDef; 4] = [
+    key(Action::Backspace, 1.0),
+    key(Action::Char('-'), 1.0),
+    key(Action::Hide, 1.0),
+    key(Action::Enter, 1.0),
+];
+const NUMBER_4: [KeyDef; 3] = chars(['.', '0', 'e']);
+
+/// Keyboard layout requested by the currently focused text editor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OskLayout {
+    #[default]
+    Text,
+    Number,
+}
+
+impl OskLayout {
+    pub fn request(self, ctx: &egui::Context) {
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("eboard_osk_layout"), self));
+    }
+
+    pub fn requested(ctx: &egui::Context) -> Self {
+        ctx.data(|data| data.get_temp(egui::Id::unique("eboard_osk_layout")))
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Page {
     #[default]
@@ -168,11 +198,17 @@ impl Layout {
 
     /// The cells of all keys of `page`, row by row. Cells touch each other, so every tap on
     /// the key grid hits a key.
-    fn keys(&self, page: Page) -> Vec<(Action, Rect)> {
+    fn keys(&self, page: Page, layout: OskLayout) -> Vec<(Action, Rect)> {
         let mut keys = Vec::new();
-        for (row, defs) in page.rows().iter().enumerate() {
+        let numbers = [&NUMBER_1[..], &NUMBER_2[..], &NUMBER_3[..], &NUMBER_4[..]];
+        let rows = match layout {
+            OskLayout::Text => page.rows(),
+            OskLayout::Number => numbers,
+        };
+        for (row, defs) in rows.iter().enumerate() {
             let units: f32 = defs.iter().map(|d| d.width).sum();
-            let mut x = self.origin.x + (ROW_UNITS - units) / 2.0 * self.unit;
+            let action_width = f32::from(layout == OskLayout::Number);
+            let mut x = self.origin.x + (ROW_UNITS - units - action_width) / 2.0 * self.unit;
             let y = self.origin.y + row as f32 * self.row_height;
             for def in *defs {
                 let width = def.width * self.unit;
@@ -182,6 +218,12 @@ impl Layout {
                 ));
                 x += width;
             }
+            if layout == OskLayout::Number {
+                keys.push((
+                    NUMBER_ACTIONS[row].action,
+                    Rect::from_min_size(pos2(x, y), vec2(self.unit, self.row_height)),
+                ));
+            }
         }
         keys
     }
@@ -189,8 +231,9 @@ impl Layout {
 
 /// The on-screen keyboard: visibility, layout, and the input filter.
 #[derive(Debug, Default)]
-pub(crate) struct Osk {
+pub struct Osk {
     mode: OskMode,
+    layout: OskLayout,
     visible: bool,
     page: Page,
     shift: Shift,
@@ -210,7 +253,7 @@ pub(crate) struct Osk {
 }
 
 impl Osk {
-    pub(crate) fn new(mode: OskMode) -> Self {
+    pub fn new(mode: OskMode) -> Self {
         Self {
             mode,
             ..Self::default()
@@ -222,17 +265,18 @@ impl Osk {
     }
 
     /// Shows or hides the keyboard after an egui pass. Returns true if that changed (repaint).
-    pub(crate) fn update(&mut self, wants_text: bool, has_keyboard: bool) -> bool {
+    pub fn update(&mut self, wants_text: bool, has_keyboard: bool, layout: OskLayout) -> bool {
         let visible = match self.mode {
             OskMode::Off => false,
             OskMode::Auto => wants_text && !has_keyboard,
             OskMode::Always => wants_text,
         };
-        if visible == self.visible {
+        if visible == self.visible && (!visible || layout == self.layout) {
             return false;
         }
         *self = Self {
             mode: self.mode,
+            layout,
             visible,
             ..Self::default()
         };
@@ -240,7 +284,7 @@ impl Osk {
     }
 
     /// Height of the keyboard in points (0 while hidden), for the bottom safe-area inset.
-    pub(crate) fn inset(&self, screen: Vec2) -> f32 {
+    pub fn inset(&self, screen: Vec2) -> f32 {
         if self.visible {
             Layout::new(screen).rect.height()
         } else {
@@ -251,12 +295,12 @@ impl Osk {
     /// Takes the pointer and touch input meant for the keyboard out of `events`, and adds the
     /// text and keys typed on it. `screen` is the screen size in points, `time` egui's input time
     /// in seconds.
-    pub(crate) fn filter(&mut self, events: Vec<Event>, screen: Vec2, time: f64) -> Vec<Event> {
+    pub fn filter(&mut self, events: Vec<Event>, screen: Vec2, time: f64) -> Vec<Event> {
         if !self.visible {
             return events;
         }
         let layout = Layout::new(screen);
-        let keys = layout.keys(self.page);
+        let keys = layout.keys(self.page, self.layout);
         let hit = |pos: Pos2| keys.iter().position(|(_, rect)| rect.contains(pos));
         let inside = |pos: Pos2| layout.rect.contains(pos);
 
@@ -409,7 +453,7 @@ impl Osk {
 
     /// Draws the keyboard over everything except the mouse cursor, and asks for the repaint that
     /// sends the next backspace repeat.
-    pub(crate) fn paint(&self, ctx: &egui::Context) {
+    pub fn paint(&self, ctx: &egui::Context) {
         if !self.visible {
             return;
         }
@@ -435,7 +479,7 @@ impl Osk {
         let font = egui::FontId::proportional((layout.row_height * 0.4).clamp(8.0, 24.0));
         let gap = (layout.unit.min(layout.row_height) * 0.06).clamp(1.0, 4.0);
         let color = visuals.text_color();
-        for (index, (action, cell)) in layout.keys(self.page).into_iter().enumerate() {
+        for (index, (action, cell)) in layout.keys(self.page, self.layout).into_iter().enumerate() {
             let held = self.pressed == Some(index) && self.on_pressed;
             let fill = if held {
                 visuals.widgets.active.weak_bg_fill
@@ -553,14 +597,14 @@ mod tests {
 
     fn shown() -> Osk {
         let mut osk = Osk::new(OskMode::Auto);
-        assert!(osk.update(true, false));
+        assert!(osk.update(true, false, OskLayout::Text));
         osk
     }
 
     /// Center of the key with this action on the current page.
     fn center(osk: &Osk, screen: Vec2, action: Action) -> Pos2 {
         Layout::new(screen)
-            .keys(osk.page)
+            .keys(osk.page, osk.layout)
             .into_iter()
             .find(|(a, _)| *a == action)
             .unwrap_or_else(|| panic!("no {action:?} key"))
@@ -640,7 +684,7 @@ mod tests {
             assert_eq!(layout.rect.bottom(), screen.y);
             assert!(layout.unit <= MAX_KEY_WIDTH && layout.row_height <= MAX_KEY_HEIGHT);
             for page in [Page::Letters, Page::Symbols] {
-                for (action, rect) in layout.keys(page) {
+                for (action, rect) in layout.keys(page, OskLayout::Text) {
                     assert!(
                         layout.rect.contains_rect(rect.shrink(0.01)),
                         "{screen:?} {action:?} {rect:?}"
@@ -658,7 +702,7 @@ mod tests {
     fn hit_testing_finds_every_key() {
         let osk = shown();
         let layout = Layout::new(LANDSCAPE);
-        let keys = layout.keys(Page::Letters);
+        let keys = layout.keys(Page::Letters, OskLayout::Text);
         assert_eq!(keys.len(), 10 + 9 + 9 + 6);
         for (index, (_, rect)) in keys.iter().enumerate() {
             let found = keys.iter().position(|(_, r)| r.contains(rect.center()));
@@ -862,26 +906,26 @@ mod tests {
         let events = tap_events(pos2(500.0, 550.0));
         assert_eq!(osk.filter(events.clone(), LANDSCAPE, 0.0), events);
 
-        assert!(osk.update(true, false));
-        assert!(!osk.update(true, false));
+        assert!(osk.update(true, false, OskLayout::Text));
+        assert!(!osk.update(true, false, OskLayout::Text));
         assert!(osk.is_visible());
         let inset = osk.inset(LANDSCAPE);
         assert!(inset > 0.0 && inset <= LANDSCAPE.y * 0.4 + 0.01);
         assert_eq!(inset, Layout::new(LANDSCAPE).rect.height());
 
         // A hardware keyboard hides it in `Auto`, not in `Always`.
-        assert!(osk.update(true, true));
+        assert!(osk.update(true, true, OskLayout::Text));
         assert_eq!(osk.inset(LANDSCAPE), 0.0);
         let mut always = Osk::new(OskMode::Always);
-        assert!(always.update(true, true));
+        assert!(always.update(true, true, OskLayout::Text));
         let mut off = Osk::new(OskMode::Off);
-        assert!(!off.update(true, false));
+        assert!(!off.update(true, false, OskLayout::Text));
 
         // No text field focused: hidden, and state is reset for next time.
         let mut osk = shown();
         tap(&mut osk, Action::Page, 0.0);
-        assert!(osk.update(false, false));
-        assert!(osk.update(true, false));
+        assert!(osk.update(false, false, OskLayout::Text));
+        assert!(osk.update(true, false, OskLayout::Text));
         assert_eq!(osk.page, Page::Letters);
     }
 

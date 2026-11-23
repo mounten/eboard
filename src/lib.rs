@@ -106,6 +106,8 @@ mod signals;
 mod storage;
 
 pub use egui;
+#[cfg(feature = "osk")]
+pub use input::osk::{Osk, OskLayout};
 #[cfg(feature = "glow")]
 pub use egui_glow;
 #[cfg(feature = "glow")]

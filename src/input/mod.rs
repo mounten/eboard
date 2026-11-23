@@ -9,7 +9,7 @@ mod codes;
 pub(crate) mod devices;
 mod keyboard;
 #[cfg(feature = "osk")]
-mod osk;
+pub(crate) mod osk;
 mod pointer;
 mod touch;
 
@@ -157,7 +157,11 @@ impl Input {
 
     /// Picks up text egui copied, for later pastes, and shows or hides the on-screen keyboard.
     /// Returns true if another pass is needed (the keyboard appeared or went away).
-    pub(crate) fn handle_output(&mut self, output: &egui::PlatformOutput) -> bool {
+    pub(crate) fn handle_output(
+        &mut self,
+        _ctx: &egui::Context,
+        output: &egui::PlatformOutput,
+    ) -> bool {
         for command in &output.commands {
             if let egui::OutputCommand::CopyText(text) = command {
                 self.shared.clipboard.clone_from(text);
@@ -165,9 +169,11 @@ impl Input {
         }
         #[cfg(feature = "osk")]
         {
-            let changed = self
-                .osk
-                .update(output.ime.is_some(), self.devices.has_keyboard());
+            let changed = self.osk.update(
+                output.ime.is_some(),
+                self.devices.has_keyboard(),
+                osk::OskLayout::requested(_ctx),
+            );
             if changed {
                 log::debug!(
                     "On-screen keyboard {}",

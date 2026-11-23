@@ -365,7 +365,7 @@ impl<P: Platform> Runner<'_, P> {
         let input_changed = self
             .input
             .as_mut()
-            .is_some_and(|input| input.handle_output(&platform_output));
+            .is_some_and(|input| input.handle_output(&self.egui_ctx, &platform_output));
         #[cfg(not(feature = "input-evdev"))]
         let input_changed = {
             let _ = platform_output;

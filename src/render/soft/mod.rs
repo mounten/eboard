@@ -1,8 +1,8 @@
-//! CPU renderer: rasterizes egui meshes into an RGBA canvas. A platform (e.g. `linuxfb`) then
-//! copies the canvas to the screen. Like Qt's raster paint engine on `linuxfb`, it needs no GPU.
+//! CPU renderer: rasterizes egui meshes (and clears) into an RGBA canvas. A platform (e.g.
+//! `linuxfb`) then copies the canvas to the screen. Like Qt's raster paint engine on `linuxfb`, it needs no GPU.
 //!
-//! The canvas keeps the last frame. Each frame's shapes (runs of triangles) are compared with the
-//! last frame's, and only the rectangles around the shapes that differ are cleared and drawn
+//! The canvas keeps the last frame. Each frame's shapes (runs of triangles, or a clear) are compared
+//! with the last frame's, and only the rectangles around the shapes that differ are cleared and drawn
 //! again.
 
 pub(crate) mod blit;
@@ -49,7 +49,7 @@ struct Shape {
     hash: u64,
     /// The pixels it may cover, inside the clip rectangle.
     bounds: ClipRect,
-    /// Number of index triples.
+    /// Number of index triples, 0 for a clear.
     triangles: usize,
     /// It may sample texels that changed in the frame it is from.
     texture_changed: bool,
@@ -152,19 +152,41 @@ fn max3(t: &[u32; 3]) -> u32 {
     t[0].max(t[1]).max(t[2])
 }
 
-/// The meshes that can be drawn, with their clip rectangles in pixels.
-fn meshes(
+/// Something the software renderer draws.
+enum Item<'a> {
+    /// A mesh and its clip rectangle in pixels.
+    Mesh(ClipRect, &'a egui::Mesh),
+    /// Pixels set to transparent black ([`Primitive::Clear`] inside its clip rectangle).
+    Clear(ClipRect),
+}
+
+/// The primitives that can be drawn, in paint order.
+fn items(
     primitives: &[egui::ClippedPrimitive],
     pixels_per_point: f32,
     size: [usize; 2],
-) -> impl Iterator<Item = (ClipRect, &egui::Mesh)> {
-    primitives.iter().filter_map(move |p| {
-        let clip = clip_to_pixels(p.clip_rect, pixels_per_point, size);
-        match &p.primitive {
-            Primitive::Mesh(mesh) if !clip.is_empty() => Some((clip, mesh)),
-            _ => None,
+) -> impl Iterator<Item = Item<'_>> {
+    primitives.iter().filter_map(move |p| match &p.primitive {
+        Primitive::Mesh(mesh) => {
+            let clip = clip_to_pixels(p.clip_rect, pixels_per_point, size);
+            (!clip.is_empty()).then_some(Item::Mesh(clip, mesh))
         }
+        // Like egui_glow: a scissored glClear.
+        Primitive::Clear(rect) => {
+            let rect = clip_to_pixels(p.clip_rect.intersect(*rect), pixels_per_point, size);
+            (!rect.is_empty()).then_some(Item::Clear(rect))
+        }
+        Primitive::Callback(_) => None,
     })
+}
+
+/// The hash of a clear: its rectangle, from another start state than [`mesh_hasher`].
+fn clear_hash(rect: ClipRect) -> u64 {
+    let mut h = Hasher(u64::MAX);
+    for v in [rect.x0, rect.y0, rect.x1, rect.y1] {
+        h.add(v as u64);
+    }
+    h.finish()
 }
 
 /// A triangle's vertices, `None` for out-of-range indices.
@@ -278,8 +300,8 @@ impl SoftRenderer {
         std::mem::take(&mut self.damage)
     }
 
-    /// Collects the shapes of `primitives` into `self.next`: the meshes from [`meshes`] with a
-    /// known texture, in the order [`Self::redraw`] goes through them.
+    /// Collects the shapes of `primitives` into `self.next`: the clears and the meshes with a known
+    /// texture from [`items`], in the order [`Self::redraw`] goes through them.
     fn collect_shapes(&mut self, pixels_per_point: f32, primitives: &[egui::ClippedPrimitive]) {
         if !self.warned_callback
             && primitives
@@ -292,7 +314,19 @@ impl SoftRenderer {
         let size = [self.canvas.width, self.canvas.height];
         let next = &mut self.next;
         next.clear();
-        for (clip, mesh) in meshes(primitives, pixels_per_point, size) {
+        for item in items(primitives, pixels_per_point, size) {
+            let (clip, mesh) = match item {
+                Item::Mesh(clip, mesh) => (clip, mesh),
+                Item::Clear(rect) => {
+                    next.push(Shape {
+                        hash: clear_hash(rect),
+                        bounds: rect,
+                        triangles: 0,
+                        texture_changed: false,
+                    });
+                    continue;
+                }
+            };
             let Some(texture) = self.textures.get(&mesh.texture_id) else {
                 if !self.warned_missing_texture {
                     self.warned_missing_texture = true;
@@ -359,7 +393,22 @@ impl SoftRenderer {
         }
         let size = [canvas.width, canvas.height];
         let mut shapes = self.next.iter();
-        for (clip, mesh) in meshes(primitives, pixels_per_point, size) {
+        for item in items(primitives, pixels_per_point, size) {
+            let (clip, mesh) = match item {
+                Item::Mesh(clip, mesh) => (clip, mesh),
+                Item::Clear(rect) => {
+                    shapes.next();
+                    let rect = rect.intersect(area);
+                    if !rect.is_empty() {
+                        for y in rect.y0 as usize..rect.y1 as usize {
+                            canvas.pixels
+                                [y * width + rect.x0 as usize..y * width + rect.x1 as usize]
+                                .fill([0; 4]);
+                        }
+                    }
+                    continue;
+                }
+            };
             let Some(texture) = self.textures.get(&mesh.texture_id) else {
                 continue;
             };
@@ -390,8 +439,8 @@ impl SoftRenderer {
 
     fn set_texture(&mut self, id: TextureId, delta: &egui::epaint::ImageDelta) {
         let ImageData::Color(image) = &delta.image;
-        let [w, h] = image.size;
-        let pixels = image.pixels.iter().map(|c| c.to_array());
+        let [w, h] = image.resolution();
+        let pixels = image.pixels().iter().map(|c| c.to_array());
         match delta.pos {
             None => {
                 self.texture_changed(id, TextureChange::All);
@@ -718,6 +767,85 @@ mod tests {
                 assert_eq!(damage, vec![], "nothing changed");
             }
         }
+    }
+
+    /// `Shape::Clear` sets its pixels to transparent black like egui_glow's scissored `glClear`:
+    /// it replaces what is below, later shapes blend over it, and partial redraws match full ones.
+    #[test]
+    fn clear_replaces_pixels_below() {
+        let ctx = egui::Context::default();
+        let size = [100, 80];
+        let red = egui::Color32::from_rgba_unmultiplied(255, 0, 0, 128);
+        let frame = |offset: f32| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(size[0] as f32, size[1] as f32),
+                )),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let painter = ui.painter();
+                        let all =
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 80.0));
+                        painter.rect_filled(all, 0.0, egui::Color32::WHITE);
+                        painter.add(egui::Shape::Clear(egui::Rect::from_min_max(
+                            egui::pos2(20.0 + offset, 10.0),
+                            egui::pos2(60.0 + offset, 50.0),
+                        )));
+                        painter.rect_filled(
+                            egui::Rect::from_min_max(
+                                egui::pos2(50.0, 20.0),
+                                egui::pos2(70.0, 40.0),
+                            ),
+                            0.0,
+                            red,
+                        );
+                    });
+            });
+            (
+                ctx.tessellate(output.shapes, output.pixels_per_point),
+                output.textures_delta,
+            )
+        };
+        let clear = [0.0, 0.0, 1.0, 1.0];
+        let pixel = |r: &SoftRenderer, x: usize, y: usize| r.canvas.pixels[y * size[0] + x];
+
+        let mut partial = SoftRenderer::new();
+        let mut full = SoftRenderer::new();
+        let (primitives, mut delta) = frame(0.0);
+        partial.paint(size_u32(size), 1.0, clear, &primitives, &mut delta.clone());
+        full.paint(size_u32(size), 1.0, clear, &primitives, &mut delta);
+        assert_eq!(pixel(&partial, 30, 30), [0; 4], "cleared");
+        assert_eq!(pixel(&partial, 10, 30), [255; 4], "outside the clear");
+        assert_eq!(
+            pixel(&partial, 55, 30),
+            red.to_array(),
+            "blended over the clear"
+        );
+        assert_ne!(
+            pixel(&partial, 65, 30),
+            red.to_array(),
+            "blended over white"
+        );
+
+        for offset in [5.0, 5.0, 20.0, 0.0] {
+            let (primitives, mut delta) = frame(offset);
+            partial.paint(size_u32(size), 1.0, clear, &primitives, &mut delta.clone());
+            full.pixels_per_point = 0.0; // forces a full redraw
+            full.paint(size_u32(size), 1.0, clear, &primitives, &mut delta);
+            assert!(
+                partial.canvas.pixels == full.canvas.pixels,
+                "offset {offset}: partial redraw differs"
+            );
+        }
+    }
+
+    fn size_u32([w, h]: [usize; 2]) -> [u32; 2] {
+        [w as u32, h as u32]
     }
 
     /// Overlay HUDs (see `examples/hud.rs`) rely on every pixel outside the UI being exactly the

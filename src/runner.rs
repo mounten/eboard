@@ -417,6 +417,7 @@ impl<P: Platform> Runner<'_, P> {
             egui::ViewportInfo {
                 native_pixels_per_point: Some(native_ppp),
                 monitor_size: Some(screen_rect.size()),
+                monitor_refresh_rate: Some(self.platform.refresh_hz()).filter(|hz| *hz > 0.0),
                 inner_rect: Some(screen_rect),
                 outer_rect: Some(screen_rect),
                 focused: Some(true),

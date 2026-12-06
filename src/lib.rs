@@ -116,7 +116,7 @@ pub use error::Error;
 pub use geometry::{Rotation, TouchTransform, pixels_per_point_from_size};
 pub use options::{Backend, InputGrab, InputOptions, ModeRequest, Options, OskMode, OutputConfig};
 #[cfg(feature = "persistence")]
-pub use storage::{APP_KEY, Storage, get_value, set_value};
+pub use storage::{APP_KEY, Storage, get_value, set_value, try_get_value};
 
 /// Error type app creators may return.
 pub type DynError = Box<dyn std::error::Error + Send + Sync>;

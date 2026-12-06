@@ -53,8 +53,8 @@ osk = ["input-evdev"]
 persistence = ["dep:serde", "dep:ron", "egui/persistence"]
 
 [dependencies]
-egui = { version = "0.37", default-features = false }
-egui_glow = { version = "0.37", default-features = false, optional = true }
+egui = { version = "0.38", default-features = false }
+egui_glow = { version = "0.38", default-features = false, optional = true }
 log = "0.4"
 ron = { version = "0.12", optional = true }
 serde = { version = "1", optional = true }
@@ -72,7 +72,7 @@ rustix = { version = "1", features = ["event", "fs", "time"] }
 env_logger = "0.11"
 # Image loaders for `hello` (Ferris). egui_extras turns off `image`'s default features, so the PNG
 # decoder has to be enabled here.
-egui_extras = { version = "0.37", default-features = false, features = ["image"] }
+egui_extras = { version = "0.38", default-features = false, features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [[example]]

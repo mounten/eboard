@@ -1,7 +1,7 @@
 # eboard
 
 Runs egui apps full-screen on embedded Linux **without a compositor, winit or eframe**, the way Qt's
-`eglfs` and `linuxfb` do. The public API mirrors eframe 0.37 (`App`, `Board` (eframe's `Frame`),
+`eglfs` and `linuxfb` do. The public API mirrors eframe 0.38 (`App`, `Board` (eframe's `Frame`),
 `CreationContext`, `run`). Backends are cargo features, selected at runtime (`EBOARD_BACKEND`,
 `Backend::Auto` tries them in this order):
 - `kms`: DRM/KMS + GBM + EGL, painted with OpenGL ES through `egui_glow`.
@@ -68,6 +68,8 @@ Targets: Raspberry Pi 5 (primary dev board, Touch Display 2), NVIDIA Jetson (NVG
     their clip rect, texture and vertices, and diffed against the last frame's; only the
     rectangles around changed shapes are cleared and redrawn (`take_damage` hands them to the
     platform). Font atlas updates only invalidate shapes that sample the changed texels.
+    `Primitive::Clear` (egui's `Shape::Clear`) is a shape too: it sets its pixels to transparent
+    black, like egui_glow's scissored `glClear`.
   - `soft/diff.rs`: Myers diff with an edit limit (else everything between the first and last
     change counts) and merging of the changed bounds into a few rectangles (pure, tested).
   - `soft/raster.rs`: triangle rasterizer for epaint meshes. It must match egui_glow (gamma-space

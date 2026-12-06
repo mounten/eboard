@@ -33,12 +33,27 @@ pub trait Storage {
 }
 
 /// Reads the [RON](https://github.com/ron-rs/ron) value stored under `key`. `None` if there is
-/// none or it doesn't decode (e.g. after the type changed).
+/// none or it doesn't decode (e.g. after the type changed); [`try_get_value`] tells these apart.
 pub fn get_value<T: serde::de::DeserializeOwned>(storage: &dyn Storage, key: &str) -> Option<T> {
-    let value = storage.get_string(key)?;
-    ron::from_str(&value)
+    try_get_value(storage, key)
         .inspect_err(|e| log::debug!("Failed to decode the stored {key:?}: {e}"))
         .ok()
+        .flatten()
+}
+
+/// Reads the [RON](https://github.com/ron-rs/ron) value stored under `key`: `Ok(None)` if there is
+/// none. Mirrors `eframe::try_get_value`.
+///
+/// # Errors
+/// If the stored value doesn't decode as `T` (e.g. after the type changed).
+pub fn try_get_value<T: serde::de::DeserializeOwned>(
+    storage: &dyn Storage,
+    key: &str,
+) -> Result<Option<T>, ron::error::SpannedError> {
+    storage
+        .get_string(key)
+        .map(|value| ron::from_str(&value))
+        .transpose()
 }
 
 /// Stores `value` under `key` as [RON](https://github.com/ron-rs/ron).
@@ -235,6 +250,8 @@ mod tests {
         assert_eq!(storage.get_string("other"), None);
         // A value of another type doesn't decode.
         assert_eq!(get_value::<Vec<u8>>(&storage, APP_KEY), None);
+        assert!(try_get_value::<Vec<u8>>(&storage, APP_KEY).is_err());
+        assert_eq!(try_get_value::<u8>(&storage, "missing"), Ok(None));
     }
 
     #[test]

@@ -335,8 +335,6 @@ impl<P: Platform> Runner<'_, P> {
         app.raw_input_hook(&self.egui_ctx, &mut raw_input);
 
         let board = &mut self.board;
-        #[cfg(feature = "input-evdev")]
-        let input = &self.input;
         let full_output = self.egui_ctx.run_pass(raw_input, |ctx| {
             app.logic(ctx, board);
             ctx.root_ui(|ui| {
@@ -347,7 +345,7 @@ impl<P: Platform> Runner<'_, P> {
                 ui.scope_builder(content, |ui| app.ui(ui, board));
             });
             #[cfg(feature = "input-evdev")]
-            if let Some(input) = input {
+            if let Some(input) = &mut self.input {
                 input.paint_osk(ctx);
                 input.paint_cursor(ctx);
             }
@@ -365,7 +363,7 @@ impl<P: Platform> Runner<'_, P> {
         let input_changed = self
             .input
             .as_mut()
-            .is_some_and(|input| input.handle_output(&self.egui_ctx, &platform_output));
+            .is_some_and(|input| input.handle_output(&platform_output));
         #[cfg(not(feature = "input-evdev"))]
         let input_changed = {
             let _ = platform_output;

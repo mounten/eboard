@@ -17,6 +17,7 @@ use egui::{
     Event, Key, Modifiers, PointerButton, Pos2, Rect, TouchId, TouchPhase, Vec2, pos2, vec2,
 };
 
+use super::OskHint;
 use crate::OskMode;
 
 /// Largest key cell in points; on big screens the keyboard doesn't stretch further.
@@ -112,23 +113,24 @@ const NUMBER_2: [KeyDef; 4] = number_row(['4', '5', '6'], Action::Char('-'));
 const NUMBER_3: [KeyDef; 4] = number_row(['1', '2', '3'], Action::Hide);
 const NUMBER_4: [KeyDef; 4] = number_row(['.', '0', 'e'], Action::Enter);
 
-fn numeric_request_id() -> egui::Id {
-    egui::Id::unique("eboard_numeric_osk")
+fn hint_id() -> egui::Id {
+    egui::Id::unique("eboard_osk_hint")
 }
 
-/// Show the numeric on-screen keyboard while this text editor has focus.
+/// Request a keyboard layout while this text editor has focus. Defaults to [`OskHint::Text`].
 /// Call each pass with the editor's response. This does not restrict text input.
 ///
 /// ```
 /// # fn ui(ui: &mut egui::Ui, value: &mut String) {
-/// eboard::numeric_osk(&ui.text_edit_singleline(value));
+/// use eboard::OskHint;
+/// eboard::osk_hint(OskHint::Numeric, &ui.text_edit_singleline(value));
 /// # }
 /// ```
-pub fn numeric_osk(response: &egui::Response) {
+pub fn osk_hint(hint: OskHint, response: &egui::Response) {
     if response.has_focus() {
         response
             .ctx
-            .data_mut(|data| data.insert_temp(numeric_request_id(), Some(response.id)));
+            .data_mut(|data| data.insert_temp(hint_id(), Some((response.id, hint))));
     }
 }
 
@@ -442,18 +444,25 @@ impl Osk {
     /// Draws the keyboard over everything except the mouse cursor, and asks for the repaint that
     /// sends the next backspace repeat.
     pub(crate) fn paint(&mut self, ctx: &egui::Context) {
-        let numeric = ctx.memory_mut(|memory| {
-            let requested = memory
+        let hint = ctx.memory_mut(|memory| {
+            memory
                 .data
-                .remove_temp::<Option<egui::Id>>(numeric_request_id())
-                .flatten();
-            requested.is_some() && requested == memory.focused()
+                .remove_temp::<Option<(egui::Id, OskHint)>>(hint_id())
+                .flatten()
+                .filter(|(id, _)| Some(*id) == memory.focused())
+                .map(|(_, hint)| hint)
+                .unwrap_or_default()
         });
         if !self.visible {
             return;
         }
-        if numeric != (self.page == Page::Number) {
-            self.page = if numeric { Page::Number } else { Page::Letters };
+        let page = match hint {
+            OskHint::Text if self.page == Page::Symbols => Page::Symbols,
+            OskHint::Text => Page::Letters,
+            OskHint::Numeric => Page::Number,
+        };
+        if self.page != page {
+            self.page = page;
             self.shift = Shift::Off;
             self.last_shift_tap = None;
             // Keep gesture ownership, but don't release a key on a different page.
@@ -781,7 +790,13 @@ mod tests {
         let ctx = egui::Context::default();
         let mut value = String::new();
         let mut text = String::new();
-        for numeric in [true, true, false] {
+        for hint in [
+            Some(OskHint::Numeric),
+            Some(OskHint::Text),
+            Some(OskHint::Numeric),
+            None,
+        ] {
+            let numeric = hint == Some(OskHint::Numeric);
             let mut output = ctx.run_pass(Default::default(), |ctx| {
                 ctx.root_ui(|ui| {
                     let number = ui.text_edit_singleline(&mut value);
@@ -791,7 +806,10 @@ mod tests {
                     } else {
                         other.request_focus();
                     }
-                    numeric_osk(&number);
+                    osk_hint(OskHint::Numeric, &number);
+                    if let Some(OskHint::Text) = hint {
+                        osk_hint(OskHint::Text, &other);
+                    }
                 });
                 osk.paint(ctx);
             });

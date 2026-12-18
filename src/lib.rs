@@ -115,7 +115,7 @@ pub use app::{App, Board, CreationContext, ScreenInfo};
 pub use error::Error;
 pub use geometry::{Rotation, TouchTransform, pixels_per_point_from_size};
 #[cfg(feature = "osk")]
-pub use input::numeric_osk;
+pub use input::{OskHint, osk_hint};
 pub use options::{Backend, InputGrab, InputOptions, ModeRequest, Options, OskMode, OutputConfig};
 #[cfg(feature = "persistence")]
 pub use storage::{APP_KEY, Storage, get_value, set_value, try_get_value};

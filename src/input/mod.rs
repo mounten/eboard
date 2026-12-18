@@ -15,7 +15,7 @@ mod touch;
 
 pub(crate) use keyboard::KeyboardDecoder;
 #[cfg(feature = "osk")]
-pub use osk::numeric_osk;
+pub use osk::osk_hint;
 pub(crate) use pointer::PointerDecoder;
 #[cfg_attr(not(target_os = "linux"), expect(unused_imports))]
 pub(crate) use touch::{AxisRange, TouchDecoder};
@@ -23,6 +23,17 @@ pub(crate) use touch::{AxisRange, TouchDecoder};
 use egui::{Pos2, Vec2, pos2};
 
 use crate::Rotation;
+
+/// Preferred on-screen keyboard layout for a text editor.
+#[cfg(feature = "osk")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum OskHint {
+    /// Letters and symbols.
+    #[default]
+    Text,
+    /// Numeric keypad.
+    Numeric,
+}
 
 /// State shared by all input devices, and the queue of events for the next egui pass.
 pub(crate) struct Shared {

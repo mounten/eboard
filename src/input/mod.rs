@@ -24,15 +24,22 @@ use egui::{Pos2, Vec2, pos2};
 
 use crate::Rotation;
 
-/// Preferred on-screen keyboard layout for a text editor.
+/// Preferred on-screen keyboard layout for a text editor, see [`osk_hint`].
+///
+/// More layouts may be added in minor releases, so `match`es need a wildcard arm.
 #[cfg(feature = "osk")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum OskHint {
-    /// Letters and symbols.
+    /// Letters, with a second page of digits and symbols.
     #[default]
     Text,
-    /// Numeric keypad.
+    /// Keypad for decimal numbers: digits, `-`, `.` and `e` (exponent).
     Numeric,
+    /// Keypad with digits only, e.g. for PINs, counts and IDs.
+    Digits,
+    /// Phone keypad: digits, `*`, `#` and `+`, with 1 at the top.
+    Dial,
 }
 
 /// State shared by all input devices, and the queue of events for the next egui pass.

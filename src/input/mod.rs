@@ -5,6 +5,7 @@
 //! only) finds, opens and reads `/dev/input/event*`.
 
 mod codes;
+mod cursor;
 #[cfg(target_os = "linux")]
 pub(crate) mod devices;
 mod keyboard;
@@ -118,6 +119,8 @@ pub(crate) struct Input {
     devices: devices::InputDevices,
     shared: Shared,
     show_cursor: bool,
+    /// What egui wants the mouse cursor to look like, from the last pass.
+    cursor_icon: egui::CursorIcon,
     #[cfg(feature = "osk")]
     osk: osk::Osk,
 }
@@ -134,6 +137,7 @@ impl Input {
             devices: devices::InputDevices::open(&options.input),
             shared: Shared::new(panel_size, options.output.rotation),
             show_cursor: options.input.show_cursor,
+            cursor_icon: egui::CursorIcon::Default,
             #[cfg(feature = "osk")]
             osk: osk::Osk::new(options.input.osk),
         })
@@ -175,8 +179,8 @@ impl Input {
         }
     }
 
-    /// Picks up text egui copied, for later pastes, and shows or hides the on-screen keyboard and
-    /// picks its page (`osk_hint`). Returns true if another pass is needed (the keyboard
+    /// Picks up text egui copied, for later pastes, and the cursor icon, and shows or hides the
+    /// on-screen keyboard and picks its page (`osk_hint`). Returns true if another pass is needed (the keyboard
     /// appeared, went away or changed page).
     pub(crate) fn handle_output(
         &mut self,
@@ -184,10 +188,20 @@ impl Input {
         output: &egui::PlatformOutput,
     ) -> bool {
         for command in &output.commands {
-            if let egui::OutputCommand::CopyText(text) = command {
-                self.shared.clipboard.clone_from(text);
+            match command {
+                egui::OutputCommand::CopyText(text) => self.shared.clipboard.clone_from(text),
+                // X11/Wayland's PRIMARY selection (middle-click paste); there is none here.
+                egui::OutputCommand::TextSelectionSettled(_) => {}
+                egui::OutputCommand::CopyImage(_) => {
+                    log::debug!("Ignoring CopyImage: the clipboard only holds text");
+                }
+                egui::OutputCommand::OpenUrl(open) => {
+                    log::info!("Ignoring OpenUrl {}: there is no browser", open.url);
+                }
             }
         }
+        // `cursor_image` (custom RGBA cursors) is not supported; egui falls back to the icon.
+        self.cursor_icon = output.cursor_icon;
         #[cfg(feature = "osk")]
         {
             let was_visible = self.osk.is_visible();
@@ -218,44 +232,19 @@ impl Input {
         self.osk.paint(_ctx);
     }
 
-    /// Draws an arrow cursor on top of everything while a mouse is in use.
-    pub(crate) fn paint_cursor(&self, ctx: &egui::Context) {
+    /// The mouse cursor in egui's current icon, on top of everything, while a mouse is in use.
+    /// Appended to the pass's shapes, so it shows the icon of this pass.
+    pub(crate) fn cursor_shapes(&self, viewport: egui::Rect) -> Vec<egui::epaint::ClippedShape> {
         if !self.show_cursor || !self.shared.cursor_visible {
-            return;
+            return Vec::new();
         }
-        let Some(tip) = self.shared.cursor else {
-            return;
+        let Some(pos) = self.shared.cursor else {
+            return Vec::new();
         };
-        let at = |x: f32, y: f32| tip + Vec2::new(x, y);
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Debug,
-            egui::Id::unique("eboard_cursor"),
-        ));
-        let fill = egui::Color32::WHITE;
-        let outline = egui::Stroke::new(1.0, egui::Color32::BLACK);
-        // The arrow is not convex: fill it as head + tail, outline it as one path.
-        painter.add(egui::Shape::convex_polygon(
-            vec![at(0.0, 0.0), at(0.0, 16.0), at(11.0, 11.0)],
-            fill,
-            egui::Stroke::NONE,
-        ));
-        painter.add(egui::Shape::convex_polygon(
-            vec![at(4.0, 12.0), at(7.0, 19.0), at(9.5, 18.0), at(6.5, 11.0)],
-            fill,
-            egui::Stroke::NONE,
-        ));
-        painter.add(egui::Shape::closed_line(
-            vec![
-                at(0.0, 0.0),
-                at(0.0, 16.0),
-                at(4.0, 12.0),
-                at(7.0, 19.0),
-                at(9.5, 18.0),
-                at(6.5, 11.0),
-                at(11.0, 11.0),
-            ],
-            outline,
-        ));
+        cursor::shapes(self.cursor_icon, pos)
+            .into_iter()
+            .map(|shape| egui::epaint::ClippedShape::new(viewport, shape))
+            .collect()
     }
 }
 

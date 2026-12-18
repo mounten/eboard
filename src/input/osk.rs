@@ -17,6 +17,7 @@ use egui::{
     Event, Key, Modifiers, PointerButton, Pos2, Rect, TouchId, TouchPhase, Vec2, pos2, vec2,
 };
 
+use super::OskHint;
 use crate::OskMode;
 
 /// Largest key cell in points; on big screens the keyboard doesn't stretch further.
@@ -102,11 +103,43 @@ const BOTTOM: [KeyDef; 6] = [
     key(Action::Enter, 1.5),
 ];
 
+const fn number_row(text: [char; 3], last: Action) -> [KeyDef; 4] {
+    let [a, b, c] = chars(text);
+    [a, b, c, key(last, 1.0)]
+}
+
+const NUMBER_1: [KeyDef; 4] = number_row(['7', '8', '9'], Action::Backspace);
+const NUMBER_2: [KeyDef; 4] = number_row(['4', '5', '6'], Action::Char('-'));
+const NUMBER_3: [KeyDef; 4] = number_row(['1', '2', '3'], Action::Hide);
+const NUMBER_4: [KeyDef; 4] = number_row(['.', '0', 'e'], Action::Enter);
+
+fn hint_id() -> egui::Id {
+    egui::Id::unique("eboard_osk_hint")
+}
+
+/// Request a keyboard layout while this text editor has focus. Defaults to [`OskHint::Text`].
+/// Call each pass with the editor's response. This does not restrict text input.
+///
+/// ```
+/// # fn ui(ui: &mut egui::Ui, value: &mut String) {
+/// use eboard::OskHint;
+/// eboard::osk_hint(OskHint::Numeric, &ui.text_edit_singleline(value));
+/// # }
+/// ```
+pub fn osk_hint(hint: OskHint, response: &egui::Response) {
+    if response.has_focus() {
+        response
+            .ctx
+            .data_mut(|data| data.insert_temp(hint_id(), Some((response.id, hint))));
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Page {
     #[default]
     Letters,
     Symbols,
+    Number,
 }
 
 impl Page {
@@ -114,6 +147,7 @@ impl Page {
         match self {
             Self::Letters => [&LETTERS_1, &LETTERS_2, &LETTERS_3, &BOTTOM],
             Self::Symbols => [&SYMBOLS_1, &SYMBOLS_2, &SYMBOLS_3, &BOTTOM],
+            Self::Number => [&NUMBER_1, &NUMBER_2, &NUMBER_3, &NUMBER_4],
         }
     }
 }
@@ -390,7 +424,7 @@ impl Osk {
             Action::Page => {
                 self.page = match self.page {
                     Page::Letters => Page::Symbols,
-                    Page::Symbols => Page::Letters,
+                    Page::Symbols | Page::Number => Page::Letters,
                 };
             }
             Action::Shift => {
@@ -409,9 +443,31 @@ impl Osk {
 
     /// Draws the keyboard over everything except the mouse cursor, and asks for the repaint that
     /// sends the next backspace repeat.
-    pub(crate) fn paint(&self, ctx: &egui::Context) {
+    pub(crate) fn paint(&mut self, ctx: &egui::Context) {
+        let hint = ctx.memory_mut(|memory| {
+            memory
+                .data
+                .remove_temp::<Option<(egui::Id, OskHint)>>(hint_id())
+                .flatten()
+                .filter(|(id, _)| Some(*id) == memory.focused())
+                .map(|(_, hint)| hint)
+                .unwrap_or_default()
+        });
         if !self.visible {
             return;
+        }
+        let page = match hint {
+            OskHint::Text if self.page == Page::Symbols => Page::Symbols,
+            OskHint::Text => Page::Letters,
+            OskHint::Numeric => Page::Number,
+        };
+        if self.page != page {
+            self.page = page;
+            self.shift = Shift::Off;
+            self.last_shift_tap = None;
+            // Keep gesture ownership, but don't release a key on a different page.
+            self.pressed = None;
+            self.repeat_at = None;
         }
         if let Some(delay) = self.repeat_in(ctx.input(|i| i.time)) {
             ctx.request_repaint_after_secs(delay as f32);
@@ -639,7 +695,7 @@ mod tests {
             assert!(fraction <= 0.41, "{screen:?}: {fraction}");
             assert_eq!(layout.rect.bottom(), screen.y);
             assert!(layout.unit <= MAX_KEY_WIDTH && layout.row_height <= MAX_KEY_HEIGHT);
-            for page in [Page::Letters, Page::Symbols] {
+            for page in [Page::Letters, Page::Symbols, Page::Number] {
                 for (action, rect) in layout.keys(page) {
                     assert!(
                         layout.rect.contains_rect(rect.shrink(0.01)),
@@ -726,6 +782,47 @@ mod tests {
         assert_eq!(typed(&tap(&mut osk, Action::Char('c'), 7.0)), "C");
         tap(&mut osk, Action::Shift, 8.0);
         assert_eq!(typed(&tap(&mut osk, Action::Char('d'), 9.0)), "d");
+    }
+
+    #[test]
+    fn numeric_page_follows_the_focused_editor() {
+        let mut osk = shown();
+        let ctx = egui::Context::default();
+        let mut value = String::new();
+        let mut text = String::new();
+        for hint in [
+            Some(OskHint::Numeric),
+            Some(OskHint::Text),
+            Some(OskHint::Numeric),
+            None,
+        ] {
+            let numeric = hint == Some(OskHint::Numeric);
+            let mut output = ctx.run_pass(Default::default(), |ctx| {
+                ctx.root_ui(|ui| {
+                    let number = ui.text_edit_singleline(&mut value);
+                    let other = ui.text_edit_singleline(&mut text);
+                    if numeric {
+                        number.request_focus();
+                    } else {
+                        other.request_focus();
+                    }
+                    osk_hint(OskHint::Numeric, &number);
+                    if let Some(OskHint::Text) = hint {
+                        osk_hint(OskHint::Text, &other);
+                    }
+                });
+                osk.paint(ctx);
+            });
+            output.textures_delta.clear();
+            if numeric {
+                assert_eq!(osk.page, Page::Number);
+                for c in "-1.0e7".chars() {
+                    assert_eq!(typed(&tap(&mut osk, Action::Char(c), 0.0)), c.to_string());
+                }
+            } else {
+                assert_eq!(osk.page, Page::Letters);
+            }
+        }
     }
 
     #[test]

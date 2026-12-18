@@ -168,9 +168,14 @@ impl Input {
         }
     }
 
-    /// Picks up text egui copied, for later pastes, and shows or hides the on-screen keyboard.
-    /// Returns true if another pass is needed (the keyboard appeared or went away).
-    pub(crate) fn handle_output(&mut self, output: &egui::PlatformOutput) -> bool {
+    /// Picks up text egui copied, for later pastes, and shows or hides the on-screen keyboard and
+    /// picks its page (`osk_hint`). Returns true if another pass is needed (the keyboard
+    /// appeared, went away or changed page).
+    pub(crate) fn handle_output(
+        &mut self,
+        _ctx: &egui::Context,
+        output: &egui::PlatformOutput,
+    ) -> bool {
         for command in &output.commands {
             if let egui::OutputCommand::CopyText(text) = command {
                 self.shared.clipboard.clone_from(text);
@@ -178,10 +183,13 @@ impl Input {
         }
         #[cfg(feature = "osk")]
         {
-            let changed = self
-                .osk
-                .update(output.ime.is_some(), self.devices.has_keyboard());
-            if changed {
+            let was_visible = self.osk.is_visible();
+            let changed = self.osk.update(
+                output.ime.is_some(),
+                self.devices.has_keyboard(),
+                osk::take_hint(_ctx),
+            );
+            if was_visible != self.osk.is_visible() {
                 log::debug!(
                     "On-screen keyboard {}",
                     if self.osk.is_visible() {
@@ -198,7 +206,7 @@ impl Input {
     }
 
     /// Draws the on-screen keyboard while it is shown.
-    pub(crate) fn paint_osk(&mut self, _ctx: &egui::Context) {
+    pub(crate) fn paint_osk(&self, _ctx: &egui::Context) {
         #[cfg(feature = "osk")]
         self.osk.paint(_ctx);
     }

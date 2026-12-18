@@ -134,6 +134,20 @@ pub fn osk_hint(hint: OskHint, response: &egui::Response) {
     }
 }
 
+/// Takes the hint [`osk_hint`] left in the last pass, if it is for the editor that has focus now
+/// (after the pass, so focus moved by Tab counts).
+pub(crate) fn take_hint(ctx: &egui::Context) -> OskHint {
+    ctx.memory_mut(|memory| {
+        memory
+            .data
+            .remove_temp::<Option<(egui::Id, OskHint)>>(hint_id())
+            .flatten()
+            .filter(|(id, _)| Some(*id) == memory.focused())
+            .map(|(_, hint)| hint)
+            .unwrap_or_default()
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Page {
     #[default]
@@ -255,21 +269,39 @@ impl Osk {
         self.visible
     }
 
-    /// Shows or hides the keyboard after an egui pass. Returns true if that changed (repaint).
-    pub(crate) fn update(&mut self, wants_text: bool, has_keyboard: bool) -> bool {
+    /// Shows or hides the keyboard after an egui pass and picks the page for `hint`. Returns true
+    /// if either changed (repaint).
+    pub(crate) fn update(&mut self, wants_text: bool, has_keyboard: bool, hint: OskHint) -> bool {
         let visible = match self.mode {
             OskMode::Off => false,
             OskMode::Auto => wants_text && !has_keyboard,
             OskMode::Always => wants_text,
         };
-        if visible == self.visible {
-            return false;
+        let visibility_changed = visible != self.visible;
+        if visibility_changed {
+            *self = Self {
+                mode: self.mode,
+                visible,
+                ..Self::default()
+            };
         }
-        *self = Self {
-            mode: self.mode,
-            visible,
-            ..Self::default()
+        if !visible {
+            return visibility_changed;
+        }
+        let page = match hint {
+            OskHint::Text if self.page == Page::Symbols => Page::Symbols,
+            OskHint::Text => Page::Letters,
+            OskHint::Numeric => Page::Number,
         };
+        if page == self.page {
+            return visibility_changed;
+        }
+        self.page = page;
+        self.shift = Shift::Off;
+        self.last_shift_tap = None;
+        // Keep gesture ownership, but don't release a key on a different page.
+        self.pressed = None;
+        self.repeat_at = None;
         true
     }
 
@@ -443,31 +475,9 @@ impl Osk {
 
     /// Draws the keyboard over everything except the mouse cursor, and asks for the repaint that
     /// sends the next backspace repeat.
-    pub(crate) fn paint(&mut self, ctx: &egui::Context) {
-        let hint = ctx.memory_mut(|memory| {
-            memory
-                .data
-                .remove_temp::<Option<(egui::Id, OskHint)>>(hint_id())
-                .flatten()
-                .filter(|(id, _)| Some(*id) == memory.focused())
-                .map(|(_, hint)| hint)
-                .unwrap_or_default()
-        });
+    pub(crate) fn paint(&self, ctx: &egui::Context) {
         if !self.visible {
             return;
-        }
-        let page = match hint {
-            OskHint::Text if self.page == Page::Symbols => Page::Symbols,
-            OskHint::Text => Page::Letters,
-            OskHint::Numeric => Page::Number,
-        };
-        if self.page != page {
-            self.page = page;
-            self.shift = Shift::Off;
-            self.last_shift_tap = None;
-            // Keep gesture ownership, but don't release a key on a different page.
-            self.pressed = None;
-            self.repeat_at = None;
         }
         if let Some(delay) = self.repeat_in(ctx.input(|i| i.time)) {
             ctx.request_repaint_after_secs(delay as f32);
@@ -609,7 +619,7 @@ mod tests {
 
     fn shown() -> Osk {
         let mut osk = Osk::new(OskMode::Auto);
-        assert!(osk.update(true, false));
+        assert!(osk.update(true, false, OskHint::Text));
         osk
     }
 
@@ -811,9 +821,9 @@ mod tests {
                         osk_hint(OskHint::Text, &other);
                     }
                 });
-                osk.paint(ctx);
             });
             output.textures_delta.clear();
+            osk.update(true, false, take_hint(&ctx));
             if numeric {
                 assert_eq!(osk.page, Page::Number);
                 for c in "-1.0e7".chars() {
@@ -959,27 +969,48 @@ mod tests {
         let events = tap_events(pos2(500.0, 550.0));
         assert_eq!(osk.filter(events.clone(), LANDSCAPE, 0.0), events);
 
-        assert!(osk.update(true, false));
-        assert!(!osk.update(true, false));
+        assert!(osk.update(true, false, OskHint::Text));
+        assert!(!osk.update(true, false, OskHint::Text));
         assert!(osk.is_visible());
         let inset = osk.inset(LANDSCAPE);
         assert!(inset > 0.0 && inset <= LANDSCAPE.y * 0.4 + 0.01);
         assert_eq!(inset, Layout::new(LANDSCAPE).rect.height());
 
         // A hardware keyboard hides it in `Auto`, not in `Always`.
-        assert!(osk.update(true, true));
+        assert!(osk.update(true, true, OskHint::Text));
         assert_eq!(osk.inset(LANDSCAPE), 0.0);
         let mut always = Osk::new(OskMode::Always);
-        assert!(always.update(true, true));
+        assert!(always.update(true, true, OskHint::Text));
         let mut off = Osk::new(OskMode::Off);
-        assert!(!off.update(true, false));
+        assert!(!off.update(true, false, OskHint::Text));
 
         // No text field focused: hidden, and state is reset for next time.
         let mut osk = shown();
         tap(&mut osk, Action::Page, 0.0);
-        assert!(osk.update(false, false));
-        assert!(osk.update(true, false));
+        assert!(osk.update(false, false, OskHint::Text));
+        assert!(osk.update(true, false, OskHint::Text));
         assert_eq!(osk.page, Page::Letters);
+    }
+
+    #[test]
+    fn hint_picks_the_page() {
+        // Shown straight on the numeric page, before the first pass that paints it.
+        let mut osk = Osk::new(OskMode::Auto);
+        assert!(osk.update(true, false, OskHint::Numeric));
+        assert_eq!(osk.page, Page::Number);
+        assert!(!osk.update(true, false, OskHint::Numeric));
+
+        // A page change asks for a repaint; the symbols page stays for text.
+        assert!(osk.update(true, false, OskHint::Text));
+        assert_eq!(osk.page, Page::Letters);
+        tap(&mut osk, Action::Page, 0.0);
+        assert!(!osk.update(true, false, OskHint::Text));
+        assert_eq!(osk.page, Page::Symbols);
+
+        // Hidden: the hint changes nothing.
+        let mut hidden = Osk::new(OskMode::Auto);
+        assert!(!hidden.update(false, false, OskHint::Numeric));
+        assert_eq!(hidden.page, Page::Letters);
     }
 
     /// Renders a text field with the keyboard to `target/osk_snapshot.png` for a visual check:

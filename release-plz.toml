@@ -12,6 +12,50 @@ name = "eboard"
 changelog_path = "CHANGELOG.md"
 
 [changelog]
+# release-plz's default body, plus "(by @user)" on entries from contributors other than the
+# repository owner and a "Contributors" list of them. Usernames come from the commits' PRs.
+body = """
+
+## [{{ version }}]\
+    {%- if release_link -%}\
+        ({{ release_link }})\
+    {% endif %} \
+    - {{ timestamp | date(format="%Y-%m-%d") }}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | upper_first }}
+
+    {% for commit in commits %}
+        {%- if commit.scope -%}
+            - *({{commit.scope}})* {% if commit.breaking %}[**breaking**] {% endif %}\
+                {{ commit.message }}{{ self::username(commit=commit, owner=remote.owner) }}\
+                {%- if commit.links %} \
+                    ({% for link in commit.links %}[{{link.text}}]({{link.href}}) {% endfor -%})\
+                {% endif %}
+        {% else -%}
+            - {% if commit.breaking %}[**breaking**] {% endif %}\
+                {{ commit.message }}{{ self::username(commit=commit, owner=remote.owner) }}\
+                {%- if commit.links %} \
+                    ({% for link in commit.links %}[{{link.text}}]({{link.href}}) {% endfor -%})\
+                {% endif %}
+        {% endif -%}
+    {% endfor -%}
+{% endfor %}
+{%- set_global others = [] -%}
+{%- for contributor in remote.contributors -%}
+    {%- if contributor.username and contributor.username != remote.owner -%}
+        {%- set_global others = others | concat(with=contributor.username) -%}
+    {%- endif -%}
+{%- endfor -%}
+{%- if others | length > 0 %}
+### Contributors
+{% for name in others | unique %}
+* @{{ name }}
+{%- endfor %}
+{% endif -%}
+{%- macro username(commit, owner) -%}
+    {% if commit.remote.username and commit.remote.username != owner %} (by @{{ commit.remote.username }}){% endif -%}
+{% endmacro -%}
+"""
 commit_parsers = [
     { message = "^feat", group = "Added" },
     { message = "^fix", group = "Fixed" },

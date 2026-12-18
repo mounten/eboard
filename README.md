@@ -57,7 +57,20 @@ With the `input-evdev` feature (default), touchscreens, mice and keyboards are r
 - **Touch**: multi-touch (protocol B) and single-touch panels. 
 - **Mouse**: motion, buttons, wheel. A cursor is drawn by eboard (there is no compositor).
 - **Keyboard**: US layout (other layouts are planned via xkbcommon). Copy/Paste works via an internal clipboard.
-- **On-screen keyboard** (`osk` feature, default): on touch-only devices an on-screen-keyboard is shown (US Layout only) when no physical keyboard is detected.
+- **On-screen keyboard** (`osk` feature, default): on touch-only devices an on-screen keyboard is shown
+  while a text field has focus and no physical keyboard is detected (`EBOARD_OSK`). Letters use the
+  US layout. A text field can ask for another layout with `osk_hint`; it only changes the keyboard,
+  not what the field accepts:
+
+  ```rust
+  use eboard::OskHint;
+  eboard::osk_hint(OskHint::Numeric, &ui.text_edit_singleline(&mut value));
+  ```
+
+  | `OskHint` | Layout |
+  |---|---|
+  | `Text` (default) | Letters, a second page with digits and symbols |
+  | `Numeric` | Keypad for decimal numbers: digits, `-`, `.`, `e` |
 
 ## Persistence
 
@@ -65,10 +78,13 @@ With the `persistence` feature, eboard saves state like eframe does.
 
 ## Fonts
 
-egui's `default_fonts` are enabled by default. When using your own font you might want to disable `default-features`.
+egui itself has no default features. eboard's `default_fonts` feature (on by default) turns on
+`egui/default_fonts`, which bundles egui's fonts (about 1 MB). If your app installs its own fonts
+with `egui::Context::set_fonts`, turn eboard's default features off and list the ones you need
+without `default_fonts`. Without any fonts egui draws boxes for text.
 
 ```toml
-eboard = { version = "0.1", default-features = false, features = ["kms", "viv-fb", "linuxfb", "input-evdev", "osk"] }
+eboard = { version = "0.4", default-features = false, features = ["kms", "viv-fb", "linuxfb", "input-evdev", "osk"] }
 ```
 
 ## Options

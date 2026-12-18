@@ -78,7 +78,10 @@ With the `persistence` feature, eboard saves state like eframe does.
 
 ## Fonts
 
-egui's `default_fonts` are enabled by default. When using your own font you might want to disable `default-features`.
+egui itself has no default features. eboard's `default_fonts` feature (on by default) turns on
+`egui/default_fonts`, which bundles egui's fonts (about 1 MB). If your app installs its own fonts
+with `egui::Context::set_fonts`, turn eboard's default features off and list the ones you need
+without `default_fonts`. Without any fonts egui draws boxes for text.
 
 ```toml
 eboard = { version = "0.4", default-features = false, features = ["kms", "viv-fb", "linuxfb", "input-evdev", "osk"] }

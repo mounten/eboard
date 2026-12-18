@@ -46,6 +46,8 @@ enum Action {
     Page,
     /// Hides the keyboard by dropping the text focus (Escape).
     Hide,
+    /// An empty cell, so keys line up in columns. Not drawn, not a key.
+    Gap,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -113,6 +115,21 @@ const NUMBER_2: [KeyDef; 4] = number_row(['4', '5', '6'], Action::Char('-'));
 const NUMBER_3: [KeyDef; 4] = number_row(['1', '2', '3'], Action::Hide);
 const NUMBER_4: [KeyDef; 4] = number_row(['.', '0', 'e'], Action::Enter);
 
+// Digits only, in the same places as on the numeric keypad.
+const DIGITS_2: [KeyDef; 4] = number_row(['4', '5', '6'], Action::Gap);
+const DIGITS_4: [KeyDef; 4] = [
+    key(Action::Gap, 1.0),
+    key(Action::Char('0'), 1.0),
+    key(Action::Gap, 1.0),
+    key(Action::Enter, 1.0),
+];
+
+// Phone keypad: 1 at the top.
+const DIAL_1: [KeyDef; 4] = number_row(['1', '2', '3'], Action::Backspace);
+const DIAL_2: [KeyDef; 4] = number_row(['4', '5', '6'], Action::Char('+'));
+const DIAL_3: [KeyDef; 4] = number_row(['7', '8', '9'], Action::Hide);
+const DIAL_4: [KeyDef; 4] = number_row(['*', '0', '#'], Action::Enter);
+
 fn hint_id() -> egui::Id {
     egui::Id::unique("eboard_osk_hint")
 }
@@ -154,6 +171,8 @@ enum Page {
     Letters,
     Symbols,
     Number,
+    Digits,
+    Dial,
 }
 
 impl Page {
@@ -162,6 +181,8 @@ impl Page {
             Self::Letters => [&LETTERS_1, &LETTERS_2, &LETTERS_3, &BOTTOM],
             Self::Symbols => [&SYMBOLS_1, &SYMBOLS_2, &SYMBOLS_3, &BOTTOM],
             Self::Number => [&NUMBER_1, &NUMBER_2, &NUMBER_3, &NUMBER_4],
+            Self::Digits => [&NUMBER_1, &DIGITS_2, &NUMBER_3, &DIGITS_4],
+            Self::Dial => [&DIAL_1, &DIAL_2, &DIAL_3, &DIAL_4],
         }
     }
 }
@@ -224,6 +245,10 @@ impl Layout {
             let y = self.origin.y + row as f32 * self.row_height;
             for def in *defs {
                 let width = def.width * self.unit;
+                if def.action == Action::Gap {
+                    x += width;
+                    continue;
+                }
                 keys.push((
                     def.action,
                     Rect::from_min_size(pos2(x, y), vec2(width, self.row_height)),
@@ -304,6 +329,8 @@ impl Osk {
             OskHint::Text if self.page == Page::Symbols => Page::Symbols,
             OskHint::Text => Page::Letters,
             OskHint::Numeric => Page::Number,
+            OskHint::Digits => Page::Digits,
+            OskHint::Dial => Page::Dial,
         };
         if page == self.page {
             return visibility_changed;
@@ -465,10 +492,12 @@ impl Osk {
             Action::Backspace => key(out, Key::Backspace),
             Action::Enter => key(out, Key::Enter),
             Action::Hide => key(out, Key::Escape),
+            // Not in `Layout::keys`, so it can't be pressed.
+            Action::Gap => {}
             Action::Page => {
                 self.page = match self.page {
                     Page::Letters => Page::Symbols,
-                    Page::Symbols | Page::Number => Page::Letters,
+                    Page::Symbols | Page::Number | Page::Digits | Page::Dial => Page::Letters,
                 };
             }
             Action::Shift => {
@@ -618,7 +647,7 @@ fn paint_icon(
                 stroke,
             ));
         }
-        Action::Char(_) | Action::Space | Action::Page => {}
+        Action::Char(_) | Action::Space | Action::Page | Action::Gap => {}
     }
 }
 
@@ -717,7 +746,13 @@ mod tests {
             assert!(fraction <= 0.41, "{screen:?}: {fraction}");
             assert_eq!(layout.rect.bottom(), screen.y);
             assert!(layout.unit <= MAX_KEY_WIDTH && layout.row_height <= MAX_KEY_HEIGHT);
-            for page in [Page::Letters, Page::Symbols, Page::Number] {
+            for page in [
+                Page::Letters,
+                Page::Symbols,
+                Page::Number,
+                Page::Digits,
+                Page::Dial,
+            ] {
                 for (action, rect) in layout.keys(page) {
                     assert!(
                         layout.rect.contains_rect(rect.shrink(0.01)),
@@ -1110,6 +1145,70 @@ mod tests {
         let mut hidden = Osk::new(OskMode::Auto);
         assert!(!hidden.update(false, false, OskHint::Numeric));
         assert_eq!(hidden.page, Page::Letters);
+    }
+
+    #[test]
+    fn digits_and_dial_pages() {
+        let mut osk = Osk::new(OskMode::Auto);
+        assert!(osk.update(true, false, OskHint::Digits));
+        assert_eq!(osk.page, Page::Digits);
+        for c in "0123456789".chars() {
+            assert_eq!(typed(&tap(&mut osk, Action::Char(c), 0.0)), c.to_string());
+        }
+        for (action, key) in [
+            (Action::Backspace, Key::Backspace),
+            (Action::Enter, Key::Enter),
+            (Action::Hide, Key::Escape),
+        ] {
+            let events = tap(&mut osk, action, 0.0);
+            let pressed: Vec<_> = events
+                .into_iter()
+                .filter(|e| matches!(e, Event::Key { .. }))
+                .collect();
+            assert_eq!(pressed, key_events(key), "{action:?}");
+        }
+        // Gaps are not keys, but the keyboard still swallows taps on them.
+        let layout = Layout::new(LANDSCAPE);
+        let keys_on_page = layout.keys(Page::Digits);
+        assert_eq!(keys_on_page.len(), 13);
+        assert!(
+            keys_on_page
+                .iter()
+                .all(|(action, _)| *action != Action::Gap)
+        );
+        let zero = center(&osk, LANDSCAPE, Action::Char('0'));
+        let left_of_zero = zero - vec2(layout.unit, 0.0);
+        assert!(layout.rect.contains(left_of_zero));
+        let events = osk.filter(tap_events(left_of_zero), LANDSCAPE, 0.0);
+        assert!(
+            events.iter().all(|e| matches!(e, Event::PointerGone)),
+            "{events:?}"
+        );
+        // Columns line up with the numeric keypad.
+        let numeric = layout.keys(Page::Number);
+        for c in ['7', '5', '1', '0'] {
+            let rect = |keys: &[(Action, Rect)]| {
+                keys.iter()
+                    .find(|(a, _)| *a == Action::Char(c))
+                    .map(|(_, r)| *r)
+            };
+            assert_eq!(rect(&keys_on_page), rect(&numeric), "{c}");
+        }
+
+        assert!(osk.update(true, false, OskHint::Dial));
+        assert_eq!(osk.page, Page::Dial);
+        for c in "0123456789*#+".chars() {
+            assert_eq!(typed(&tap(&mut osk, Action::Char(c), 0.0)), c.to_string());
+        }
+        // Phone order: 1 at the top.
+        let dial = layout.keys(Page::Dial);
+        let y = |c| {
+            dial.iter()
+                .find(|(a, _)| *a == Action::Char(c))
+                .map(|(_, r)| r.top())
+                .unwrap()
+        };
+        assert!(y('1') < y('4') && y('4') < y('7') && y('7') < y('0'));
     }
 
     /// Renders a text field with the keyboard to `target/osk_snapshot.png` for a visual check:

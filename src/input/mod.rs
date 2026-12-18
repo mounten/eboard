@@ -36,6 +36,10 @@ pub enum OskHint {
     Text,
     /// Keypad for decimal numbers: digits, `-`, `.` and `e` (exponent).
     Numeric,
+    /// Keypad with digits only, e.g. for PINs, counts and IDs.
+    Digits,
+    /// Phone keypad: digits, `*`, `#` and `+`, with 1 at the top.
+    Dial,
 }
 
 /// State shared by all input devices, and the queue of events for the next egui pass.

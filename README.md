@@ -71,6 +71,8 @@ With the `input-evdev` feature (default), touchscreens, mice and keyboards are r
   |---|---|
   | `Text` (default) | Letters, a second page with digits and symbols |
   | `Numeric` | Keypad for decimal numbers: digits, `-`, `.`, `e` |
+  | `Digits` | Keypad with digits only (PINs, counts, IDs) |
+  | `Dial` | Phone keypad: digits, `*`, `#`, `+` |
 
 ## Persistence
 

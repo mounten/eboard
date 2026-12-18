@@ -90,7 +90,8 @@ Targets: Raspberry Pi 5 (primary dev board, Touch Display 2), NVIDIA Jetson (NVG
     `Event::Text`/`Event::Key` on release over the same key. Backspace acts on press and repeats
     while held (`paint` requests the repaint for the next repeat). Shown while
     `PlatformOutput::ime` is set (`Auto`: only without a typing keyboard, `devices::has_keyboard`, which ignores CEC
-    keypads). Reserves its height as the bottom `safe_area_insets` (always sent, they are sticky).
+    keypads). Hides only after two passes without `ime` (focus moving to an editor higher up
+    leaves one, which would flicker). Reserves its height as the bottom `safe_area_insets` (always sent, they are sticky).
     The runner runs `App::ui` in a child `Ui` limited to `ctx.content_rect()` (the root `Ui` is
     the whole viewport), always, so widget ids don't change. Painted on `Order::Tooltip` with
     `Painter::new(.., viewport_rect)`; icons are shapes (the arrows aren't in egui's fonts).

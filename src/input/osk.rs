@@ -255,6 +255,8 @@ pub(crate) struct Osk {
     pointer_inside: bool,
     /// Touches that started on the keyboard.
     touches: BTreeSet<u64>,
+    /// Text input stopped in the last pass; hide if it is still off after the next one.
+    hide_pending: bool,
 }
 
 impl Osk {
@@ -270,13 +272,23 @@ impl Osk {
     }
 
     /// Shows or hides the keyboard after an egui pass and picks the page for `hint`. Returns true
-    /// if either changed (repaint).
+    /// if either changed, or if another pass is needed to decide (repaint).
+    ///
+    /// When text input stops, the keyboard stays for one more pass: moving focus to an editor
+    /// earlier in the `Ui` leaves one pass without one, and hiding there would make the keyboard
+    /// (and the app's content rect) flicker.
     pub(crate) fn update(&mut self, wants_text: bool, has_keyboard: bool, hint: OskHint) -> bool {
         let visible = match self.mode {
             OskMode::Off => false,
             OskMode::Auto => wants_text && !has_keyboard,
             OskMode::Always => wants_text,
         };
+        if self.visible && !visible && !wants_text && !self.hide_pending {
+            // Keep the page too: no editor has focus, so `hint` is only the default.
+            self.hide_pending = true;
+            return true;
+        }
+        self.hide_pending = false;
         let visibility_changed = visible != self.visible;
         if visibility_changed {
             *self = Self {
@@ -984,12 +996,99 @@ mod tests {
         let mut off = Osk::new(OskMode::Off);
         assert!(!off.update(true, false, OskHint::Text));
 
-        // No text field focused: hidden, and state is reset for next time.
+        // No text field focused: hidden after one more pass, and state is reset for next time.
         let mut osk = shown();
         tap(&mut osk, Action::Page, 0.0);
         assert!(osk.update(false, false, OskHint::Text));
+        assert!(osk.is_visible());
+        assert_eq!(osk.page, Page::Symbols);
+        assert!(osk.update(false, false, OskHint::Text));
+        assert!(!osk.is_visible());
+        assert!(!osk.update(false, false, OskHint::Text));
         assert!(osk.update(true, false, OskHint::Text));
         assert_eq!(osk.page, Page::Letters);
+
+        // Text input back after one pass without it: stays, nothing reset.
+        let mut osk = shown();
+        tap(&mut osk, Action::Page, 0.0);
+        assert!(osk.update(false, false, OskHint::Text));
+        assert!(!osk.update(true, false, OskHint::Text));
+        assert!(osk.is_visible());
+        assert_eq!(osk.page, Page::Symbols);
+
+        // A hardware keyboard hides it at once.
+        let mut osk = shown();
+        assert!(osk.update(true, true, OskHint::Text));
+        assert!(!osk.is_visible());
+    }
+
+    #[test]
+    fn focus_moving_up_does_not_flicker() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, LANDSCAPE);
+        let (mut upper, mut lower) = (String::new(), String::new());
+        let mut osk = Osk::new(OskMode::Auto);
+        let mut upper_rect = Rect::NOTHING;
+        let mut pass =
+            |events: Vec<Event>, focus_lower: bool, osk: &mut Osk, upper_rect: &mut Rect| {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_pass(input, |ctx| {
+                    ctx.root_ui(|ui| {
+                        *upper_rect = ui.text_edit_singleline(&mut upper).rect;
+                        let lower = ui.text_edit_singleline(&mut lower);
+                        osk_hint(OskHint::Numeric, &lower);
+                        if focus_lower {
+                            lower.request_focus();
+                        }
+                    });
+                });
+                output.textures_delta.clear();
+                let ime = output.platform_output.ime.is_some();
+                (osk.update(ime, false, take_hint(&ctx)), ime)
+            };
+        // Focus the lower (numeric) editor; the keyboard shows on its page.
+        for _ in 0..3 {
+            pass(Vec::new(), true, &mut osk, &mut upper_rect);
+        }
+        assert!(osk.is_visible());
+        assert_eq!(osk.page, Page::Number);
+
+        // Tap the upper one, as the touch decoder sends a quick tap: everything in one pass.
+        // egui then has a pass without text input; the keyboard must stay.
+        let at = upper_rect.center();
+        let touch = |phase| Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: TouchId(1),
+            phase,
+            pos: at,
+            force: None,
+        };
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::default(),
+        };
+        let tap = vec![
+            touch(TouchPhase::Start),
+            Event::PointerMoved(at),
+            button(true),
+            touch(TouchPhase::End),
+            button(false),
+            Event::PointerGone,
+        ];
+        let mut gaps = 0;
+        for events in [tap, Vec::new(), Vec::new()] {
+            let (_, ime) = pass(events, false, &mut osk, &mut upper_rect);
+            gaps += usize::from(!ime);
+            assert!(osk.is_visible());
+        }
+        assert_eq!(osk.page, Page::Letters);
+        assert!(gaps <= 1, "{gaps} passes without text input");
     }
 
     #[test]

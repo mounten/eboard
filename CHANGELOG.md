@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1](https://github.com/mounten/eboard/compare/v0.4.0...v0.4.1) - 2026-12-18
+
+### Added
+
+- *(input)* add Digits and Dial on-screen keyboard layouts ([#30](https://github.com/mounten/eboard/pull/30))
+- *(input)* add numeric on-screen keyboard layout ([#25](https://github.com/mounten/eboard/pull/25)) (by @thetooth)
+
+### Changed
+
+- *(input)* pick the on-screen keyboard page after the pass ([#27](https://github.com/mounten/eboard/pull/27))
+
+### Documentation
+
+- *(input)* document osk_hint and make OskHint non_exhaustive ([#29](https://github.com/mounten/eboard/pull/29))
+
+### Fixed
+
+- *(input)* don't flicker the on-screen keyboard when focus moves up ([#28](https://github.com/mounten/eboard/pull/28))
+
+### Contributors
+
+* @thetooth
+
 ## [0.4.0](https://github.com/mounten/eboard/compare/v0.3.0...v0.4.0) - 2026-12-06
 
 ### Added

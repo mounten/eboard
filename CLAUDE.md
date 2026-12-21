@@ -84,7 +84,12 @@ Targets: Raspberry Pi 5 (primary dev board, Touch Display 2), NVIDIA Jetson (NVG
   - `devices.rs` (Linux): opens and classifies `/dev/input/event*`, hotplug via inotify,
     `EVIOCGRAB` (keyboards by default, so typing doesn't reach the console/login prompt).
   - `mod.rs`: `Shared` state (rotation, pixels per point, modifiers, mouse cursor, internal
-    clipboard) and `Input`, which the runner polls; draws the software mouse cursor.
+    clipboard) and `Input`, which the runner polls. `handle_output` takes egui's
+    `PlatformOutput` (copied text, cursor icon, on-screen keyboard); `OpenUrl` is only logged.
+  - `cursor.rs`: the software mouse cursor, egui's `CursorIcon` as shapes (arrow, I-beam, hand,
+    resize/move arrows, crosshair, not-allowed, hourglass). The runner appends them to the
+    pass's shapes, so the icon matches this pass. Pure and tested; `cursor_snapshot` renders
+    `target/cursor_snapshot.png`.
   - `osk.rs` (feature `osk`): on-screen keyboard. Not egui widgets (they'd steal the
     `TextEdit`'s focus): `Osk::filter` consumes pointer/touch gestures that start on it and emits
     `Event::Text`/`Event::Key` on release over the same key. Backspace acts on press and repeats
@@ -137,6 +142,7 @@ cargo test                                   # unit tests, including the softwar
 cargo test --features persistence
 cargo test soft_snapshot -- --ignored        # renders target/soft_snapshot.png for a visual check
 cargo test osk_snapshot -- --ignored         # renders target/osk_snapshot.png (on-screen keyboard)
+cargo test cursor_snapshot -- --ignored      # renders target/cursor_snapshot.png (mouse cursors)
 cargo clippy --target aarch64-unknown-linux-gnu --all-targets
 cargo clippy --target armv7-unknown-linux-gnueabihf --all-targets
 cargo clippy --target armv7-unknown-linux-gnueabihf --no-default-features --features viv-fb,linuxfb,input-evdev --all-targets
@@ -186,7 +192,7 @@ Modeled on the owner's egui-kit crate (see `CONTRIBUTING.md`):
   Raspberry Pi 5 + Touch Display 2, including `EBOARD_ROTATION=90`.
 - libgbm is dlopen'ed (one binary per architecture): verified on the Pi 5 (`Auto` picks `kms`,
   `AddFB2WithModifiers`, 60 fps page flips; a build with a bogus library name falls through to
-  `linuxfb`). Still to check: the default armv7 archive on the i.MX6QP (should pick `viv-fb`).
+  `linuxfb`). The default armv7 archive picks `viv-fb` on the i.MX6QP.
 - `viv-fb` (Vivante fbdev EGL) is verified on an i.MX6QP (GC2000+, GLES 3.1, driver 6.4.11,
   `/dev/fb0` 1024x768x32, `FB_MULTI_BUFFER=2`, `Auto` picks it). That fb runs at 24 Hz (65 MHz
   pixel clock, wide horizontal blanking) into an FPGA video mixer that chroma-keys the UI over a
@@ -194,7 +200,7 @@ Modeled on the owner's egui-kit crate (see `CONTRIBUTING.md`):
   it through `App::raw_input_hook`), so there is no evdev input on that board. On the Pi
   `viv-fb` must fail with "not the Vivante fbdev EGL" and let `Auto` fall through.
 - `linuxfb` + software renderer is done and verified on the Pi 5 through DRM's fbdev emulation (0° and
-  90°, 60 fps animated at ~2.6 ms CPU per frame, ~0% idle). Not yet tried on the i.MX6. Page
+  90°, 60 fps animated at ~2.6 ms CPU per frame, ~0% idle), and also works on the i.MX6QP. Page
   flipping is verified on the Pi with `drm_kms_helper.drm_fbdev_overalloc=200` on the kernel
   command line (two pages; the Pi normally has one, so it falls back to drawing into the visible
   page). Partial redraws (only changed shapes) are verified on the Pi, with and without page
@@ -203,7 +209,7 @@ Modeled on the owner's egui-kit crate (see `CONTRIBUTING.md`):
   redraw.
 - Input (evdev touch/mouse/keyboard, hotplug, keyboard grab) is done and verified on the Pi 5 with
   virtual devices from `tools/` (taps, drag, multi-touch, rotation 90°, typing, mouse cursor).
-  Still to try: real finger touches on the Touch Display 2.
+  Real finger touches on the Touch Display 2 work too.
 - Persistence (`persistence` feature) is done and verified on the Pi 5: restore after restart,
   auto-save survives `SIGKILL` with an intact file.
 - Idle blanking + backlight are done and verified on the Pi 5 with `kms` and `linuxfb`: DPMS goes
@@ -211,10 +217,15 @@ Modeled on the owner's egui-kit crate (see `CONTRIBUTING.md`):
   sysfs. linuxfb copies the whole canvas after unblanking (fbcon may have drawn over it).
 - On-screen keyboard is done and verified on the Pi 5 (linuxfb captures; kms sanity run): shows
   on focus, types with shift, Enter hides it, `Auto` hides it while `uinput_kbdmouse.py` is
-  attached and shows it again on unplug, works at `EBOARD_ROTATION=90`. Not done: other layouts.
+  attached and shows it again on unplug, works at `EBOARD_ROTATION=90`. `osk_hint` layouts
+  (`Numeric`, `Digits`, `Dial`) verified on the Pi. Not done: other languages, custom layouts.
 - Input not done yet: keyboard layouts other than US (xkbcommon), touchpads, tslib calibration,
   hardware cursor plane, key repeat settings.
 - Later: GLES2 32-bit index workaround (i.MX6DL/S GC880 without `GL_OES_element_index_uint`), phase 4 extras (wgpu + `VK_KHR_display`, EGLDevice, multi-output).
 - Software renderer speedups not done yet: multithreaded bands, fast path for axis-aligned quads
   (text).
-- Not done yet: clipboard/IME/cursor from `PlatformOutput`, hardware rotation other than 180°.
+- Cursor icons from `PlatformOutput::cursor_icon` are verified on the Pi 5 with a virtual mouse
+  (I-beam over text fields, hand over links, arrow elsewhere; linuxfb captures, kms sanity run).
+  Not handled: `cursor_image` (custom RGBA cursors; egui falls back to the icon), `CopyImage`,
+  `TextSelectionSettled` (X11's PRIMARY selection).
+- Not done yet: hardware rotation other than 180°.

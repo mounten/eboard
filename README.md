@@ -55,7 +55,9 @@ With the `input-evdev` feature (default), touchscreens, mice and keyboards are r
 `/dev/input/event*` directly.
 
 - **Touch**: multi-touch (protocol B) and single-touch panels. 
-- **Mouse**: motion, buttons, wheel. A cursor is drawn by eboard (there is no compositor).
+- **Mouse**: motion, buttons, wheel. A cursor is drawn by eboard (there is no compositor) and follows
+  egui's cursor icon: I-beam over text, hand over links, arrows for resizing and moving, and so on.
+  Links can't be opened (there is no browser); clicks on them are logged.
 - **Keyboard**: US layout (other layouts are planned via xkbcommon). Copy/Paste works via an internal clipboard.
 - **On-screen keyboard** (`osk` feature, default): on touch-only devices an on-screen keyboard is shown
   while a text field has focus and no physical keyboard is detected (`EBOARD_OSK`). Letters use the

@@ -347,7 +347,6 @@ impl<P: Platform> Runner<'_, P> {
             #[cfg(feature = "input-evdev")]
             if let Some(input) = &self.input {
                 input.paint_osk(ctx);
-                input.paint_cursor(ctx);
             }
         });
 
@@ -368,6 +367,15 @@ impl<P: Platform> Runner<'_, P> {
         let input_changed = {
             let _ = platform_output;
             false
+        };
+        // The cursor goes on top of everything, in the icon egui picked in this pass.
+        #[cfg(feature = "input-evdev")]
+        let shapes = {
+            let mut shapes = shapes;
+            if let Some(input) = &self.input {
+                shapes.extend(input.cursor_shapes(self.egui_ctx.viewport_rect()));
+            }
+            shapes
         };
 
         let mut close = std::mem::take(&mut self.board.close_requested);
